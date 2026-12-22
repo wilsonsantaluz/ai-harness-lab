@@ -1,5 +1,5 @@
+from harness_lab.models import Attempt, RunResult, Validation
 from harness_lab.reports import summarize
-from harness_lab.models import RunResult, Attempt, Validation
 
 
 def test_report(tmp_path):
