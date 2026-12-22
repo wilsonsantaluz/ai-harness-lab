@@ -9,7 +9,6 @@ from .providers import FixtureProvider, OpenAICompatibleProvider
 from .reports import summarize
 from .tasks import TASKS
 
-
 MODES = ("baseline", "context", "harness")
 
 
