@@ -1,5 +1,5 @@
 """Structured run records."""
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -40,5 +40,5 @@ class RunResult(BaseModel):
     success: bool
     attempts: list[Attempt] = Field(default_factory=list)
     elapsed_seconds: float
-    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    created_at: str = Field(default_factory=lambda: datetime.now(UTC).isoformat())
     error: str | None = None
