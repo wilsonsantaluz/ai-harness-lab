@@ -7,7 +7,6 @@ from .providers import Provider
 from .sandbox import extract_code, validate
 from .tasks import Task
 
-
 CONTEXT = (
     "Engineering conventions: implement only the requested function; use Python 3.12 "
     "stdlib; keep the function pure and deterministic; do not modify global state, "
@@ -52,7 +51,7 @@ def run(task: Task, mode: Mode, provider: Provider) -> RunResult:
                     "content": "TEST FAILURE FEEDBACK:\n" + evaluation.test_output[-2500:]
                     + "\nRepair your implementation. Return complete Python source only.",
                 })
-        except Exception as exc:
+        except (RuntimeError, ValueError, OSError, KeyError, TypeError) as exc:
             error = f"{type(exc).__name__}: {exc}"
             break
     return RunResult(
