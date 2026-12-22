@@ -1,5 +1,5 @@
-"""Docker-only execution. Do not run untrusted code on the host."""
-import json
+"""Docker-only execution. Never run untrusted generated source on the host."""
+import re
 import shutil
 import subprocess
 import tempfile
@@ -22,7 +22,7 @@ def extract_code(response: str) -> str:
 
 
 def validate(source: str, task: Task) -> Validation:
-    """Runs pytest in disposable Docker; requires a trusted Docker daemon."""
+    """Run stdlib assertion tests in a restricted, ephemeral Docker container."""
     if not shutil.which("docker"):
         raise RuntimeError("Docker is required; host execution is disabled")
     started = time.monotonic()
@@ -30,12 +30,30 @@ def validate(source: str, task: Task) -> Validation:
         location = Path(folder)
         (location / "solution.py").write_text(source, encoding="utf-8")
         (location / "test_solution.py").write_text(task.tests, encoding="utf-8")
-        # The container never sees a provider key or user home directory.
-        script = (
-            "import json,pytest;"
-            "status=pytest.main(['-q','-p','no:cacheprovider','/work/test_solution.py']);"
-            "print('HARNESS_EXIT='+str(int(status)))"
-        )
+        runner = """import runpy
+import sys
+import traceback
+sys.path.insert(0, '/work')
+try:
+    scope = runpy.run_path('/work/test_solution.py')
+    tests = [(name, fn) for name, fn in scope.items()
+             if name.startswith('test_') and callable(fn)]
+    passed = 0
+    for name, fn in tests:
+        try:
+            fn()
+            passed += 1
+            print(name + ': PASS', flush=True)
+        except BaseException:
+            print(name + ': FAIL', flush=True)
+            traceback.print_exc()
+    print(f'HARNESS_COUNTS={passed}/{len(tests)}', flush=True)
+    sys.exit(0 if tests and passed == len(tests) else 1)
+except BaseException:
+    traceback.print_exc()
+    sys.exit(1)
+"""
+        (location / "runner.py").write_text(runner, encoding="utf-8")
         command = [
             "docker", "run", "--rm", "--network", "none",
             "--read-only", "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
@@ -44,31 +62,16 @@ def validate(source: str, task: Task) -> Validation:
             "--env", "PYTHONDONTWRITEBYTECODE=1",
             "--mount", f"type=bind,src={location.resolve()},dst=/work,readonly",
             "--workdir", "/work", "python:3.12-slim",
-            "python", "-c", script,
+            "python", "/work/runner.py",
         ]
-        # pytest is not installed in the Python base image: bundle a self-contained
-        # stdlib-only test runner inside the container instead.
-        command[-2:] = ["python", "-c"]
-        command.append(
-            "import runpy,sys,traceback; "
-            "sys.path.insert(0,'/work'); "
-            "ns=runpy.run_path('/work/test_solution.py'); "
-            "tests=[(k,v) for k,v in ns.items() if k.startswith('test_') and callable(v)]; "
-            "failures=0; "
-            "exec('for name,fn in tests:\\n"
-            " try: fn(); print(name+\": PASS\")\\n"
-            " except Exception as exc: failures+=1; print(name+\": FAIL \"+repr(exc))'); "
-            "print('HARNESS_COUNTS='+str(len(tests)-failures)+'/'+str(len(tests))); "
-            "sys.exit(0 if tests and not failures else 1)"
-        )
         try:
             proc = subprocess.run(command, capture_output=True, text=True, timeout=25, check=False)
         except subprocess.TimeoutExpired:
-            return Validation(passed=False, test_output="Container timed out", duration_seconds=time.monotonic()-started)
+            return Validation(passed=False, test_output="Container timed out",
+                              duration_seconds=time.monotonic()-started)
         combined = (proc.stdout + "\n" + proc.stderr)[-5000:]
-        marker = next((line for line in proc.stdout.splitlines() if line.startswith("HARNESS_COUNTS=")), "")
-        counts = marker.removeprefix("HARNESS_COUNTS=").split("/")
-        passed_count, total = (int(counts[0]), int(counts[1])) if len(counts) == 2 else (0, 0)
+        marker = re.search(r"^HARNESS_COUNTS=(\d+)/(\d+)$", proc.stdout, re.MULTILINE)
+        passed_count, total = (int(marker[1]), int(marker[2])) if marker else (0, 0)
         return Validation(
             passed=proc.returncode == 0 and total > 0 and passed_count == total,
             tests_passed=passed_count,
